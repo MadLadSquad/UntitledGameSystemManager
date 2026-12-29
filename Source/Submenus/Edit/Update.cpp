@@ -16,20 +16,27 @@ void UntitledGameSystemManager::Update::tick(const float deltaTime) noexcept
 {
     tickAutohandle(deltaTime);
     auto* inst = static_cast<Instance*>(UImGui::Instance::getGlobal());
+
+    // The worker cannot close the dialog itself, so the flag it raised is consumed here, on the UI thread.
+    // Instance::tick owns bFinishedExecution, which is why this dialog no longer looks at it.
+    if (bWorkerFinished.exchange(false))
+    {
+        bStartExecuting = false;
+        state = UIMGUI_COMPONENT_STATE_PAUSED;
+    }
+
     if (!ImGui::IsPopupOpen("Update container"))
         ImGui::OpenPopup("Update container");
     if (ImGui::BeginPopupModal("Update container", static_cast<bool*>(nullptr)))
     {
-        if (inst->bFinishedExecution)
-        {
-            bStartExecuting = false;
-            inst->bFinishedExecution = false;
-        }
-
         if (bStartExecuting)
         {
-            ImGui::TextWrapped("Started updating a new container!");
-            ImGui::TextWrapped("Current step: %s", currentEvent.c_str());
+            // Written by the worker thread
+            UImGui::FString step;
+            LOCK(step = currentEvent)
+
+            ImGui::TextWrapped("Started updating the container!");
+            ImGui::TextWrapped("Current step: %s", step.c_str());
         }
         else
             ImGui::Text("This will run the update script on your container. After being started, the window will close automatically once the update finishes.");
@@ -40,35 +47,51 @@ void UntitledGameSystemManager::Update::tick(const float deltaTime) noexcept
         {
             if (ImGui::Button("Update container##button"))
             {
-                inst->bWorkerActive = true;
-                inst->worker = std::thread([container, inst, this]() -> void
+                // Copied on the UI thread. The container pointer itself must not outlive this frame: it points
+                // into the container list, which the UI thread rebuilds whenever the config is reloaded.
+                const UImGui::FString selectedName = container->name;
+                const UImGui::FString scriptPath = inst->configDir + "scripts/ugm-cli-update.sh";
+                const DriverInfo driver = getDriverInfo();
+
+                // The update reinstalls the driver to match the host's, so without a version there is nothing
+                // sensible for the script to fetch
+                if (driver.type == "N" && driver.version.empty())
                 {
-                    mutex.lock();
-
-                    UImGui::FString dir = inst->configDir + "scripts/ugm-cli-update.sh";
-                    const UImGui::FString type = UImGui::Renderer::getGPUName()[0] == 'N' ? "N" : "M";
-                    const UImGui::FString version = UImGui::Renderer::getDriverVersion();
-                    UImGui::FString name = container->name;
-
-                    bStartExecuting = true;
-                    currentEvent = "Uploading installation script to container!";
-
-                    mutex.unlock();
-                    INCUS_RUN(IncusStartContainer, name.data(), "start");
-
-                    LOCK(currentEvent = "Copying update script to container!");
-                    INCUS_RUN(IncusPushFile, name.data(), "copy file", (char*)"/root/ugm-cli-update.sh", dir.data());
-
-                    LOCK(currentEvent = "Running the update script(output written to the terminal)!");
-                    INCUS_RUN(IncusExec, name.data(), "execute command", ("bash{{b}}-c{{b}}/root/ugm-cli-update.sh " + type + " " + version + "  &> /root/out.txt").data(), true);
-
-                    LOCK(currentEvent = "Restarting container, finalising installation!");
-                    INCUS_RUN(IncusRestartContainer, name.data(), "restart")
-
                     LOCK(
-                        state = UIMGUI_COMPONENT_STATE_PAUSED;
-                        static_cast<Instance*>(UImGui::Instance::getGlobal())->bFinishedExecution = true;
+                        inst->genericErrorPopup.popupName = "Couldn't determine the NVIDIA driver version";
+                        inst->genericErrorPopup.popupString = "The update installs the NVIDIA driver that "
+                            "matches the host's, but the host's driver version couldn't be read from the "
+                            "renderer. Reported version: \"" + UImGui::Renderer::getDriverVersion() + "\"";
                     )
+                    inst->genericErrorPopup.bPending.store(true);
+                    ImGui::EndPopup();
+                    return;
+                }
+
+                bStartExecuting = true;
+                LOCK(currentEvent = "Starting container!")
+
+                inst->bWorkerActive.store(true);
+                inst->worker = std::thread([inst, this, selectedName, scriptPath, driver]() -> void
+                {
+                    UImGui::FString name = selectedName;
+                    UImGui::FString dir = scriptPath;
+
+                    INCUS_RUN_STEP(IncusStartContainer, name.data(), "start");
+
+                    LOCK(currentEvent = "Copying update script to container!")
+                    INCUS_RUN_STEP(IncusPushFile, name.data(), "copy file", (char*)"/root/ugm-cli-update.sh", dir.data());
+
+                    // The output is left on stdout/stderr, which the bindings wire to the process' own: it used
+                    // to be redirected into /root/out.txt inside the container while the dialog claimed it was
+                    // going to the terminal, which left a long update looking like it had hung
+                    LOCK(currentEvent = "Running the update script(output written to the terminal)!")
+                    INCUS_RUN_STEP(IncusExec, name.data(), "execute command", ("bash{{b}}-c{{b}}/root/ugm-cli-update.sh \"" + driver.type + "\" \"" + driver.version + "\"").data(), true);
+
+                    LOCK(currentEvent = "Restarting container, finalising installation!")
+                    INCUS_RUN_STEP(IncusRestartContainer, name.data(), "restart");
+
+                    WORKER_FINISH();
                 });
             }
             else

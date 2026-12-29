@@ -15,6 +15,12 @@ void UntitledGameSystemManager::Delete::begin() noexcept
 void UntitledGameSystemManager::Delete::tick(const float deltaTime) noexcept
 {
     tickAutohandle(deltaTime);
+
+    // The worker cannot close the dialog itself, so the flag it raised is consumed here, on the UI thread. This
+    // runs before the selection check below because a successful delete clears the selection.
+    if (bWorkerFinished.exchange(false))
+        state = UIMGUI_COMPONENT_STATE_PAUSED;
+
     auto* inst = static_cast<Instance*>(UImGui::Instance::getGlobal());
     if (inst->selectedContainer != nullptr)
     {
@@ -26,48 +32,34 @@ void UntitledGameSystemManager::Delete::tick(const float deltaTime) noexcept
 
             if (!inst->bWorkerActive && ImGui::Button("Delete##button"))
             {
-                inst->bWorkerActive = true;
-                inst->worker = std::thread([inst, this]() -> void
+                // Copied on the UI thread: selectedContainer belongs to it and may be repointed or nulled while
+                // the worker runs
+                const UImGui::FString selectedName = inst->selectedContainer->name;
+
+                inst->bWorkerActive.store(true);
+                inst->worker = std::thread([inst, this, selectedName]() -> void
                 {
-                    mutex.lock();
-		            UImGui::FString name = inst->selectedContainer->name;
-                    mutex.unlock();
-                    INCUS_RUN(IncusDeleteContainer, name.data(), "delete");
+                    UImGui::FString name = selectedName;
 
-                    LOCK(
-                        ryml::Tree tree{};
-                        auto o = inst->loadConfigGeneric(tree);
+                    // Leave the config alone if the container itself couldn't be deleted, otherwise the entry
+                    // disappears from the list while the container is still there
+                    if (!INCUS_RUN(IncusDeleteContainer, name.data(), "delete"))
+                    {
+                        WORKER_FINISH();
+                        return;
+                    }
 
-                        auto cont = o["containers"];
-                        if (keyValid(cont) && cont.is_seq())
-                        {
-                            cont.clear_style();
+                    inst->editConfig([&name](ryml::NodeRef containers) -> void
+                    {
+                        auto entry = findContainerEntry(containers, name);
+                        if (keyValid(entry))
+                            containers.remove_child(entry);
+                    });
 
-                            for (auto a : cont.children())
-                            {
-                                auto c = a["container"];
-                                auto pins = a["pins"];
-
-                                if (keyValid(c) && keyValid(pins) && pins.is_seq())
-                                {
-                                    UImGui::FString r{};
-                                    c.load(&r);
-                                    if (r == name)
-                                    {
-                                        cont.remove_child(a);
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-                        inst->outputConfig(o);
-
-                        state = UIMGUI_COMPONENT_STATE_PAUSED;
-                        static_cast<Instance*>(UImGui::Instance::getGlobal())->bFinishedExecution = true;
-
-                        inst->loadConfigData();
-                        inst->selectedContainer = nullptr;
-                    )
+                    // Rebuilding the container list here would invalidate the iterators the renderer is holding,
+                    // so the UI thread is asked to do it once this worker has been joined
+                    inst->bReloadConfig.store(true);
+                    WORKER_FINISH();
                 });
             }
             ImGui::SameLine();

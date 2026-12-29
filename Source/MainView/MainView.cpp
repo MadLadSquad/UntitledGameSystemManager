@@ -1,6 +1,5 @@
 #include "MainView.hpp"
 
-#include <ranges>
 #include "Instance.hpp"
 
 void UntitledGameSystemManager::MainView::begin() noexcept
@@ -34,35 +33,12 @@ void UntitledGameSystemManager::MainView::tick(const float deltaTime) noexcept
                         ++it;
                 }
 
-                ryml::Tree tree{};
-                auto o = inst->loadConfigGeneric(tree);
-
-                auto cont = o["containers"];
-                if (keyValid(cont) && cont.is_seq())
+                inst->editContainerPins(inst->selectedContainer->name, [&pins](ryml::NodeRef node) -> void
                 {
-                    cont.clear_style();
-                    for (auto a : cont.children())
-                    {
-                        auto n = a["container"];
-                        auto p = a["pins"];
-
-                        if (keyValid(n) && keyValid(p) && p.is_seq())
-                        {
-                            UImGui::FString str{};
-                            n.load(&str);
-
-                            if (str == inst->selectedContainer->name)
-                            {
-                                p.clear_children();
-
-                                for (const auto& s : pins)
-                                    p.append_child().save(s.first);
-                                break;
-                            }
-                        }
-                    }
-                }
-                inst->outputConfig(o);
+                    node.clear_children();
+                    for (const auto& pin : pins)
+                        node.append_child().save(pin.first);
+                });
             }
             else if (ImGui::MenuItem("* Refresh"))
             {
@@ -117,7 +93,9 @@ void UntitledGameSystemManager::MainView::tick(const float deltaTime) noexcept
 
                     if (ImGui::Button("Run##buttonPlay"))
                     {
-                        if (IncusGetState(inst->selectedContainer->name.data()) == 0) // Powered off
+                        // Only a container that is known to be stopped gets started: the negative codes mean the
+                        // state couldn't be determined, and starting on those would act on a guess
+                        if (IncusGetState(inst->selectedContainer->name.data()) == UGM_CONTAINER_STATE_STOPPED)
                             IncusStartContainer(inst->selectedContainer->name.data());
                         IncusExec(inst->selectedContainer->name.data(), ("su{{b}}ubuntu{{b}}-c{{b}}" + pin.first + " & disown").data(), false);
                     }

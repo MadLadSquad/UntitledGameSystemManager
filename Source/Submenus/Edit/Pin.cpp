@@ -32,40 +32,15 @@ void UntitledGameSystemManager::Pin::tick(const float deltaTime) noexcept
 
             if (ImGui::Button("Create"))
             {
-                ryml::Tree tree{};
-                auto o = inst->loadConfigGeneric(tree);
-
-                auto cont = o["containers"];
-                if (keyValid(cont) && cont.is_seq())
+                // The pin only joins the list on screen once it is actually in the file, so that the two don't
+                // disagree when the container has no entry to write it to
+                const bool bWritten = inst->editContainerPins(inst->selectedContainer->name, [](ryml::NodeRef pins) -> void
                 {
-                    cont.clear_style();
+                    pins.append_child().save(cmd);
+                });
 
-                    for (auto a : cont.children())
-                    {
-                        auto c = a["container"];
-                        auto pins = a["pins"];
-
-                        if (keyValid(c) && keyValid(pins) && pins.is_seq())
-                        {
-                            UImGui::FString name{};
-                            c.load(&name);
-
-                            if (name == inst->selectedContainer->name)
-                            {
-                                UImGui::TVector<UImGui::FString> arr{};
-                                pins.load(&arr);
-
-                                arr.push_back(cmd);
-
-                                pins.clear_children();
-                                pins.save(arr);
-                                break;
-                            }
-                        }
-                    }
-                }
-                inst->outputConfig(o);
-                inst->selectedContainer->pins.push_back({ cmd, false });
+                if (bWritten)
+                    inst->selectedContainer->pins.push_back({ cmd, false });
 
                 cmd.clear();
                 state = UIMGUI_COMPONENT_STATE_PAUSED;

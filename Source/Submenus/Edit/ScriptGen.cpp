@@ -57,7 +57,9 @@ void UntitledGameSystemManager::ScriptGen::generateScript(const UImGui::FString&
     const auto* inst = static_cast<Instance*>(UImGui::Instance::getGlobal());
     const std::filesystem::path p(inst->configDir + "scripts/" + inst->selectedContainer->name + "-" + command);
     std::ofstream out(p);
-    out << "#!/bin/bash" << std::endl << "lxc exec " << inst->selectedContainer->name << " -- bash -c '" << command << "'" << std::endl;
+    // The containers are created through the Incus API, so the generated script has to drive them with the incus
+    // CLI too: "lxc" is the LXC/LXD tool this project moved off, and is not installed on a plain Incus host
+    out << "#!/bin/bash" << std::endl << "incus exec " << inst->selectedContainer->name << " -- bash -c '" << command << "'" << std::endl;
 
     permissions(p, std::filesystem::perms::owner_exec, std::filesystem::perm_options::add);
 }
