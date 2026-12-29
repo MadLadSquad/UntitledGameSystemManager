@@ -58,7 +58,28 @@ void UntitledGameSystemManager::SidePanel::tick(const float deltaTime) noexcept
         else
             ImGui::PushStyleColor(ImGuiCol_Button, { 0.0f, 0.0f, 0.0f, 0.0f, });
 
-        UImGui::FString status = IncusGetState(a.name.data()) == 1 ? " - ON" : " - OFF";
+        // Skipped entirely when the daemon connection failed at startup: there is nothing to report and the
+        // connection error popup is already up
+        UImGui::FString status = " - ?";
+        if (inst->bConnected)
+        {
+            switch (IncusGetState(a.name.data()))
+            {
+            case UGM_CONTAINER_STATE_RUNNING:
+                status = " - ON";
+                break;
+            case UGM_CONTAINER_STATE_STOPPED:
+                status = " - OFF";
+                break;
+            // Listed in the config but not known to the daemon, which is what deleting a container outside of
+            // this application looks like. Reporting it as "OFF" invited powering on something that is gone.
+            case UGM_CONTAINER_STATE_MISSING:
+                status = " - MISSING";
+                break;
+            default:
+                break;
+            }
+        }
 
         // Name - ON/OFF(hidden ID)
         if (ImGui::Button((a.name + status + "##" + std::to_string(i).c_str()).c_str(), { ImGui::GetContentRegionAvail().x, 0 }))

@@ -4,5 +4,15 @@ save-layout: true                               # Whether to automatically save 
 icon: untitled-game-system-manager.png
 width: 800
 height: 600
-fullscreen: false
+fullscreen: windowed
+monitor: ""
+video-mode: [ 0, 0, 0 ]
 window-name: UntitledGameSystemManager
+resizeable: true
+transparent-surface: false
+hidden: false
+focused: true
+size-limits: [ -1, -1, -1, -1 ]
+aspect-ratio-size-limit: [ -1, -1 ]
+decorated: true
+maximised: false

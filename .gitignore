@@ -53,3 +53,6 @@ IncusBindings/go-mod/
 IncusBindings/vendor/
 
 IncusBindings/IncusBindings
+graphify-out/
+.agents/
+.claude/

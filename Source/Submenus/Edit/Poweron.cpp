@@ -16,6 +16,11 @@ void UntitledGameSystemManager::Poweron::tick(const float deltaTime) noexcept
 {
     tickAutohandle(deltaTime);
 
+    // The worker cannot close the dialog itself, so the flag it raised is consumed here, on the UI thread. This
+    // runs before the selection check below because the selection may have been cleared while the worker ran.
+    if (bWorkerFinished.exchange(false))
+        state = UIMGUI_COMPONENT_STATE_PAUSED;
+
     auto* inst = static_cast<Instance*>(UImGui::Instance::getGlobal());
     if (inst->selectedContainer != nullptr)
     {
